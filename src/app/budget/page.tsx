@@ -1,20 +1,20 @@
 import { Suspense } from "react";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { BudgetTree } from "@/components/budget-tree";
-import { getBudgetLines } from "@/lib/queries";
+import { getBudgetDetails, getBudgetLines } from "@/lib/queries";
 import { formatK as kfmt } from "@/lib/format";
 import { fr } from "@/messages/fr";
 
 
 
 async function BudgetPageContent() {
-  const lines = await getBudgetLines();
+  const [lines, details] = await Promise.all([getBudgetLines(), getBudgetDetails()]);
   const info = lines.filter((l) => l.kind === "info");
 
   return (
     <main className="page-width w-full flex-1 px-4 py-6 sm:px-6 lg:px-10">
 
-      <BudgetTree lines={lines} />
+      <BudgetTree lines={lines} details={details} />
 
       {info.length > 0 && (
         <p className="mt-3 text-xs text-muted-foreground">

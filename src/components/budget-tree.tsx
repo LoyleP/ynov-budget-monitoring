@@ -1,17 +1,12 @@
 "use client";
 
-import { useMemo, useOptimistic, useRef, useState, useTransition } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, GripVertical, MoreHorizontal, Plus } from "lucide-react";
+import { useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, GripVertical, List, MoreHorizontal, Plus } from "lucide-react";
 import { toast } from "sonner";
-import {
-  addBudgetLine,
-  deleteBudgetLine,
-  moveBudgetLine,
-  renameBudgetLine,
-  restoreBudgetLines,
-  updateBudgetForecast,
-  updateBudgetSpent,
-} from "@/app/actions";
+import { FAILED, safe } from "@/lib/guard";
+
+const ok = (r: number | typeof FAILED) => (r === FAILED ? undefined : r);
+import { BudgetPanel } from "@/components/budget-panel";
 import { EditableNumber } from "@/components/editable-number";
 import { EditableText } from "@/components/editable-text";
 import { Card, CardContent } from "@/components/ui/card";
@@ -20,8 +15,8 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatK, formatKCompact } from "@/lib/format";
-import { applyLineAction } from "@/lib/optimistic";
-import type { BudgetLine } from "@/lib/queries";
+import { applyDetailAction, applyLineAction } from "@/lib/optimistic";
+import type { BudgetDetail, BudgetLine } from "@/lib/queries";
 import { buildBudget, visibleNodes, type BudgetNode } from "@/lib/stats";
 import { cn } from "@/lib/utils";
 import { fr } from "@/messages/fr";
@@ -40,15 +35,33 @@ function Stat({ id, label, value, className }: { id: string; label: string; valu
   );
 }
 
-export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
+export function BudgetTree({ lines: serverLines, details: serverDetails }: { lines: BudgetLine[]; details: BudgetDetail[] }) {
   const [lines, apply] = useOptimistic(serverLines, applyLineAction);
-  const { tree, ...totals } = useMemo(() => buildBudget(lines), [lines]);
+  const [details, applyDetail] = useOptimistic(serverDetails, applyDetailAction);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [newDetailId, setNewDetailId] = useState<number | null>(null);
+  const [detailKeys, setDetailKeys] = useState<Map<number, number>>(new Map());
+  const { tree, ...totals } = useMemo(() => buildBudget(lines, details), [lines, details]);
   // Rows added optimistically get a temporary negative id; these keep the row (and its focus) stable once the real id arrives.
   const temp = useRef(0);
-  const pending = useRef(new Map<number, Promise<number>>());
+  const pending = useRef(new Map<number, Promise<number | undefined>>());
   const [keys, setKeys] = useState<Map<number, number>>(new Map());
   const rid = async (id: number) => (id < 0 ? ((await pending.current.get(id)) ?? id) : id);
-  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  const [collapsed, setCollapsedState] = useState<Set<number>>(new Set());
+  const [onlyOver, setOnlyOver] = useState(false);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("budget-collapsed") ?? "[]") as number[];
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- restoring a browser-only preference after hydration
+      setCollapsedState(new Set(saved));
+    } catch {}
+  }, []);
+  const setCollapsed = (update: (c: Set<number>) => Set<number>) =>
+    setCollapsedState((c) => {
+      const next = update(c);
+      localStorage.setItem("budget-collapsed", JSON.stringify([...next]));
+      return next;
+    });
   const [newId, setNewId] = useState<number | null>(null);
   const [dragId, setDragId] = useState<number | null>(null);
   const [over, setOver] = useState<{ id: number; zone: Zone } | null>(null);
@@ -61,7 +74,26 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
     return m;
   }, [tree]);
   const siblings = (parentId: number | null) => (parentId === null ? tree : (byId.get(parentId)?.children ?? []));
-  const rows = visibleNodes(tree, collapsed);
+  const isOver = (n: BudgetNode) => (n.forecast ?? 0) > 0 && n.remaining !== null && n.remaining < 0;
+  const overIds = useMemo(() => {
+    const ids = new Set<number>();
+    const walk = (n: BudgetNode): boolean => {
+      const childOver = n.children.map(walk).some(Boolean);
+      const self = n.children.length === 0 && isOver(n);
+      if (self || childOver) ids.add(n.id);
+      return self || childOver;
+    };
+    tree.forEach(walk);
+    return ids;
+  }, [tree]);
+  const parentIds = useMemo(() => [...byId.values()].filter((n) => n.children.length > 0).map((n) => n.id), [byId]);
+  const allCollapsed = parentIds.length > 0 && parentIds.every((id) => collapsed.has(id));
+  const detailCount = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const d of details) m.set(d.lineId, (m.get(d.lineId) ?? 0) + 1);
+    return m;
+  }, [details]);
+  const rows = onlyOver ? visibleNodes(tree, new Set()).filter((n) => overIds.has(n.id)) : visibleNodes(tree, collapsed);
 
   const expand = (id: number) => setCollapsed((c) => (c.has(id) ? new Set([...c].filter((x) => x !== id)) : c));
   const toggle = (id: number) => setCollapsed((c) => new Set(c.has(id) ? [...c].filter((x) => x !== id) : [...c, id]));
@@ -76,10 +108,10 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
     setNewId(tempId);
     start(async () => {
       apply({ type: "add", tempId, parentId, label: fr.rows.newRubrique, index });
-      const p = rid(parentId ?? 0).then((pid) => addBudgetLine(parentId === null ? null : pid, fr.rows.newRubrique, index));
+      const p = rid(parentId ?? 0).then((pid) => safe.addBudgetLine(parentId === null ? null : pid, fr.rows.newRubrique, index)).then(ok);
       pending.current.set(tempId, p);
       const realId = await p;
-      setKeys((k) => new Map(k).set(realId, tempId));
+      if (realId !== undefined) setKeys((k) => new Map(k).set(realId, tempId));
     });
   };
   const add = (parent: BudgetNode | null, index?: number) => create(parent?.id ?? null, index);
@@ -87,8 +119,8 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
   const remove = (n: BudgetNode) =>
     start(async () => {
       apply({ type: "delete", id: n.id });
-      const deleted = await deleteBudgetLine(await rid(n.id));
-      toast(fr.rows.deleted, { action: { label: fr.common.undo, onClick: () => start(async () => void (await restoreBudgetLines(deleted))) } });
+      const deleted = await safe.deleteBudgetLine(await rid(n.id));
+      if (deleted !== FAILED) toast(fr.rows.deleted, { action: { label: fr.common.undo, onClick: () => start(async () => void (await safe.restoreBudgetLines(deleted))) } });
     });
 
   const move = (id: number, parentId: number | null, index: number) => {
@@ -96,7 +128,7 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
     const tempId = --temp.current;
     start(async () => {
       apply({ type: "move", id, parentId, index, tempId });
-      await moveBudgetLine(await rid(id), parentId === null ? null : await rid(parentId), index);
+      await safe.moveBudgetLine(await rid(id), parentId === null ? null : await rid(parentId), index);
     });
   };
 
@@ -116,6 +148,7 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
   const insertZone = (n: BudgetNode, where: "before" | "after") => (
     <button
       type="button"
+      data-no-open
       aria-label={fr.rows.addHere}
       title={fr.rows.addHere}
       onClick={() => addNear(n, where)}
@@ -128,8 +161,53 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
     </button>
   );
 
+  const openNode = openId === null ? null : (byId.get(openId) ?? null);
+  const pathOf = (n: BudgetNode) => {
+    const out: string[] = [];
+    for (let p = n.parentId === null ? undefined : byId.get(n.parentId); p; p = p.parentId === null ? undefined : byId.get(p.parentId)) out.unshift(p.label);
+    return out;
+  };
+  const nodeDetails = useMemo(() => details.filter((d) => d.lineId === openId), [details, openId]);
+
+  const rename = (id: number) => async (label: string) => {
+    start(async () => {
+      apply({ type: "rename", id, label });
+      await safe.renameBudgetLine(await rid(id), label);
+    });
+  };
+
+  const addDetail = () => {
+    if (openId === null) return;
+    const lineId = openId;
+    const tempId = --temp.current;
+    const first = !details.some((d) => d.lineId === lineId);
+    const own = lines.find((l) => l.id === lineId);
+    setNewDetailId(tempId);
+    start(async () => {
+      if (first) apply({ type: "clearAmounts", id: lineId });
+      applyDetail({ type: "add", tempId, lineId, label: fr.budget.panel.newLine, index: nodeDetails.length, forecast: first ? (own?.forecast ?? null) : null, spent: first ? (own?.spent ?? null) : null });
+      const p = rid(lineId).then((realLine) => safe.addBudgetDetail(realLine, fr.budget.panel.newLine)).then(ok);
+      pending.current.set(tempId, p);
+      const realId = await p;
+      if (realId !== undefined) setDetailKeys((k) => new Map(k).set(realId, tempId));
+    });
+  };
+  const patchDetail = (id: number, field: "label" | "forecast" | "spent" | "date" | "note", value: string | number | null) => {
+    start(async () => {
+      applyDetail({ type: "patch", id, patch: { [field]: value } });
+      await safe.updateBudgetDetail(await rid(id), field, value);
+    });
+    return Promise.resolve();
+  };
+  const removeDetail = (d: BudgetDetail) =>
+    start(async () => {
+      applyDetail({ type: "delete", id: d.id });
+      const deleted = await safe.deleteBudgetDetail(await rid(d.id));
+      if (deleted !== FAILED) toast(fr.budget.panel.deleted, { action: { label: fr.common.undo, onClick: () => deleted && start(async () => void (await safe.restoreBudgetDetail(deleted))) } });
+    });
+
   const numberCell = (n: BudgetNode, field: "forecast" | "spent") =>
-    n.children.length ? (
+    n.children.length || n.hasDetails ? (
       <span className="pr-[11px] tabular-nums">{formatK(n[field])}</span>
     ) : (
       <div className="flex justify-end">
@@ -137,7 +215,7 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
           id={`budget-${n.id}-${field}`}
           label={`${field === "forecast" ? fr.budget.forecast : fr.budget.spent} ${n.label}`}
           value={n[field]}
-          save={async (v) => (field === "forecast" ? updateBudgetForecast(await rid(n.id), v) : updateBudgetSpent(await rid(n.id), v))}
+          save={async (v) => (field === "forecast" ? safe.updateBudgetForecast(await rid(n.id), v) : safe.updateBudgetSpent(await rid(n.id), v))}
         />
       </div>
     );
@@ -148,6 +226,14 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
         <Stat id="budget-stat-forecast" label={fr.budget.totalForecast} value={formatKCompact(totals.forecast)} />
         <Stat id="budget-stat-spent" label={fr.budget.totalSpent} value={formatKCompact(totals.spent)} className="text-destructive" />
         <Stat id="budget-stat-remaining" label={fr.budget.totalRemaining} value={formatKCompact(totals.remaining)} className="text-success-foreground" />
+      </div>
+      <div className="flex items-center justify-end gap-1">
+        <Button id="budget-filter-over" type="button" variant={onlyOver ? "secondary" : "ghost"} size="sm" aria-pressed={onlyOver} onClick={() => setOnlyOver((v) => !v)}>
+          <CircleAlert />{fr.budget.onlyOver}{overIds.size > 0 && <span className="tabular-nums text-muted-foreground">{[...overIds].filter((id) => byId.get(id)!.children.length === 0).length}</span>}
+        </Button>
+        <Button id="budget-toggle-all" type="button" variant="ghost" size="sm" disabled={parentIds.length === 0} onClick={() => setCollapsed(() => new Set(allCollapsed ? [] : parentIds))}>
+          {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}{allCollapsed ? fr.budget.expandAll : fr.budget.collapseAll}
+        </Button>
       </div>
       <Table id="budget-table">
         <TableHeader>
@@ -162,7 +248,7 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
         </TableHeader>
         <TableBody className="[&_tr:nth-last-child(2)>td]:border-transparent">
           {rows.map((n) => {
-            const over_ = (n.forecast ?? 0) > 0 && n.remaining !== null && n.remaining < 0;
+            const over_ = isOver(n);
             const pct = n.forecast && n.spent !== null ? Math.round((n.spent / n.forecast) * 100) : null;
             const hover = over?.id === n.id ? over.zone : null;
             return (
@@ -171,11 +257,16 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
                 id={`budget-row-${n.id}`}
                 className={cn(
                   "group/row cursor-grab",
+                  openId === n.id && "[&>td]:bg-accent/40",
+                  over_ && openId !== n.id && "[&>td]:bg-destructive/5",
                   dragId === n.id && "opacity-40",
                   hover === "before" && "[&>td]:shadow-[inset_0_2px_0_var(--primary)]",
                   hover === "after" && "[&>td]:shadow-[inset_0_-2px_0_var(--primary)]",
                   hover === "inside" && "[&>td]:bg-primary/10",
                 )}
+                onClick={(e) => {
+                  if (!(e.target as HTMLElement).closest("input,textarea,[data-no-open]")) setOpenId(n.id);
+                }}
                 onMouseDown={(e) => {
                   e.currentTarget.draggable = !(e.target as HTMLElement).closest("input,textarea");
                 }}
@@ -207,13 +298,14 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
                   <div className="flex items-center gap-1" style={{ paddingLeft: n.depth * 20 }}>
                     <button
                       type="button"
+                      data-no-open
                       aria-label={fr.rows.drag}
                       className="-ml-6 cursor-grab rounded text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
                     >
                       <GripVertical className="size-4" />
                     </button>
                     {n.children.length ? (
-                      <Button id={`budget-${n.id}-toggle`} type="button" variant="ghost" size="icon-xs" aria-label={collapsed.has(n.id) ? fr.rows.expand : fr.rows.collapse} aria-expanded={!collapsed.has(n.id)} onClick={() => toggle(n.id)}>
+                      <Button id={`budget-${n.id}-toggle`} data-no-open type="button" variant="ghost" size="icon-xs" aria-label={collapsed.has(n.id) ? fr.rows.expand : fr.rows.collapse} aria-expanded={!collapsed.has(n.id)} onClick={() => toggle(n.id)}>
                         {collapsed.has(n.id) ? <ChevronRight /> : <ChevronDown />}
                       </Button>
                     ) : (
@@ -224,8 +316,12 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
                       value={n.label}
                       label={`${fr.rows.rename} : ${n.label}`}
                       autoEdit={newId === n.id}
-                      save={async (v) => renameBudgetLine(await rid(n.id), v)}
+                      editOnClick={false}
+                      save={rename(n.id)}
                     />
+                    {(detailCount.get(n.id) ?? 0) > 0 && (
+                      <span className="ml-1 inline-flex items-center gap-1 text-xs text-muted-foreground"><List className="size-3" />{fr.budget.detailLines(detailCount.get(n.id)!)}</span>
+                    )}
                   </div>
                 </TableCell>
                 <TableCell className="text-right">{numberCell(n, "forecast")}</TableCell>
@@ -238,7 +334,7 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
                     <span className="text-sm tabular-nums text-muted-foreground">{pct} %</span>
                   ) : null}
                 </TableCell>
-                <TableCell className="p-0 pr-1">
+                <TableCell className="p-0 pr-1" data-no-open>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button id={`budget-${n.id}-menu`} type="button" variant="ghost" size="icon-sm" className="opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" aria-label={`${fr.rows.actions} : ${n.label}`}>
@@ -255,7 +351,7 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
               </TableRow>
             );
           })}
-          <TableRow data-total className="font-semibold hover:bg-transparent [&>td]:bg-[color-mix(in_oklch,var(--background),var(--muted)_50%)] [&>td:first-child]:rounded-bl-xl [&>td:last-child]:rounded-br-xl">
+          <TableRow data-total className="font-semibold hover:bg-transparent [&>td]:sticky [&>td]:bottom-0 [&>td]:z-10 [&>td]:bg-[color-mix(in_oklch,var(--background),var(--muted)_50%)] [&>td:first-child]:rounded-bl-xl [&>td:last-child]:rounded-br-xl">
             <TableCell>{fr.budget.total}</TableCell>
             <TableCell className="text-right tabular-nums">{formatKCompact(totals.forecast)}</TableCell>
             <TableCell className="text-right tabular-nums text-destructive">{formatKCompact(totals.spent)}</TableCell>
@@ -265,6 +361,18 @@ export function BudgetTree({ lines: serverLines }: { lines: BudgetLine[] }) {
           </TableRow>
         </TableBody>
       </Table>
+      <BudgetPanel
+        node={openNode}
+        path={openNode ? pathOf(openNode) : []}
+        details={nodeDetails}
+        newDetailId={newDetailId}
+        rowKeys={detailKeys}
+        onClose={() => setOpenId(null)}
+        onRename={(l) => openNode && rename(openNode.id)(l)}
+        onAdd={addDetail}
+        onPatch={patchDetail}
+        onDelete={removeDetail}
+      />
       {rows.length === 0 && (
         <Button id="budget-add-root" type="button" variant="ghost" size="sm" onClick={() => add(null)}>
           <Plus />{fr.rows.addRoot}

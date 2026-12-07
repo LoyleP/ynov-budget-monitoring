@@ -3,7 +3,9 @@
 import { useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { CircleAlert, GripVertical, MoreHorizontal, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
-import { addIntervenant, deleteIntervenant, moveIntervenant, renameIntervenant, restoreIntervenant, updateIntervenant } from "@/app/actions";
+import { FAILED, safe } from "@/lib/guard";
+
+const ok = (r: number | typeof FAILED) => (r === FAILED ? undefined : r);
 import { EditableNumber } from "@/components/editable-number";
 import { EditableText } from "@/components/editable-text";
 import { Badge } from "@/components/ui/badge";
@@ -22,7 +24,7 @@ const norm = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").to
 export function IntervenantsTable({ items: serverItems, id, category }: { items: Intervenant[]; id: string; category: "prestataire" | "contractuel" }) {
   const [items, apply] = useOptimistic(serverItems, applyIntervenantAction);
   const temp = useRef(0);
-  const pending = useRef(new Map<number, Promise<number>>());
+  const pending = useRef(new Map<number, Promise<number | undefined>>());
   const [keys, setKeys] = useState<Map<number, number>>(new Map());
   const rid = async (rowId: number) => (rowId < 0 ? ((await pending.current.get(rowId)) ?? rowId) : rowId);
   const [q, setQ] = useState("");
@@ -35,8 +37,8 @@ export function IntervenantsTable({ items: serverItems, id, category }: { items:
   const remove = (i: Intervenant) =>
     start(async () => {
       apply({ type: "delete", id: i.id });
-      const deleted = await deleteIntervenant(await rid(i.id));
-      toast(fr.rows.deleted, { action: { label: fr.common.undo, onClick: () => deleted && start(async () => void (await restoreIntervenant(deleted))) } });
+      const deleted = await safe.deleteIntervenant(await rid(i.id));
+      if (deleted !== FAILED) toast(fr.rows.deleted, { action: { label: fr.common.undo, onClick: () => deleted && start(async () => void (await safe.restoreIntervenant(deleted))) } });
     });
 
   const drop = (targetId: number, zone: "before" | "after") => {
@@ -46,7 +48,7 @@ export function IntervenantsTable({ items: serverItems, id, category }: { items:
     const index = zone === "before" ? at : at + 1;
     start(async () => {
       apply({ type: "move", id: dragId, index });
-      await moveIntervenant(await rid(dragId), index);
+      await safe.moveIntervenant(await rid(dragId), index);
     });
   };
   const addAt = (index: number) => {
@@ -54,10 +56,10 @@ export function IntervenantsTable({ items: serverItems, id, category }: { items:
     setNewId(tempId);
     start(async () => {
       apply({ type: "add", tempId, category, name: fr.intervenants.newName, index });
-      const p = addIntervenant(fr.intervenants.newName, null, null, index, category);
+      const p = safe.addIntervenant(fr.intervenants.newName, null, null, index, category).then(ok);
       pending.current.set(tempId, p);
       const realId = await p;
-      setKeys((k) => new Map(k).set(realId, tempId));
+      if (realId !== undefined) setKeys((k) => new Map(k).set(realId, tempId));
     });
   };
   const insertZone = (index: number, where: "before" | "after") => (
@@ -150,19 +152,19 @@ export function IntervenantsTable({ items: serverItems, id, category }: { items:
                           <GripVertical className="size-4" />
                         </button>
                       )}
-                      <EditableText id={`${id}-${i.id}-name`} value={i.name} label={`${fr.rows.rename} : ${i.name}`} autoEdit={newId === i.id} save={async (v) => renameIntervenant(await rid(i.id), v)} />
+                      <EditableText id={`${id}-${i.id}-name`} value={i.name} label={`${fr.rows.rename} : ${i.name}`} autoEdit={newId === i.id} save={async (v) => safe.renameIntervenant(await rid(i.id), v)} />
                     </span>
                   {(dupes.get(norm(i.name)) ?? 0) > 1 && <Badge variant="outline" className="ml-2"><CircleAlert />{fr.intervenants.duplicate}</Badge>}
                 </TableCell>
                 <TableCell className="text-right">
                   <div className="flex items-center justify-end gap-2">
                     {i.rate === null && <span className="text-xs text-muted-foreground">{i.rateNote ? fr.intervenants.quote : fr.intervenants.noRate}</span>}
-                    <EditableNumber id={`${id}-${i.id}-rate`} label={`${fr.intervenants.rate} ${i.name}`} value={i.rate} save={async (v) => updateIntervenant(await rid(i.id), "rate", v)} className="w-20" />
+                    <EditableNumber id={`${id}-${i.id}-rate`} label={`${fr.intervenants.rate} ${i.name}`} value={i.rate} save={async (v) => safe.updateIntervenant(await rid(i.id), "rate", v)} className="w-20" />
                   </div>
                 </TableCell>
                 <TableCell className="text-right">
                   <div className="flex justify-end">
-                    <EditableNumber id={`${id}-${i.id}-hours`} label={`${fr.intervenants.hours} ${i.name}`} value={i.hours} save={async (v) => updateIntervenant(await rid(i.id), "hours", v)} className="w-20" />
+                    <EditableNumber id={`${id}-${i.id}-hours`} label={`${fr.intervenants.hours} ${i.name}`} value={i.hours} save={async (v) => safe.updateIntervenant(await rid(i.id), "hours", v)} className="w-20" />
                   </div>
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{i.rate !== null && i.hours ? eur.format(i.rate * i.hours) : "–"}</TableCell>

@@ -11,11 +11,15 @@ type Props = {
   save: (value: string) => void | Promise<unknown>;
   /** Start in edit mode (a row that was just added). */
   autoEdit?: boolean;
+  /** When false, clicking the label does not start editing (the click goes to the parent). */
+  editOnClick?: boolean;
+  placeholder?: string;
+  allowEmpty?: boolean;
   className?: string;
 };
 
 /** A label that turns into an input when clicked. Enter or blur saves, Escape cancels. */
-export function EditableText({ id, value, label, save, autoEdit = false, className }: Props) {
+export function EditableText({ id, value, label, save, autoEdit = false, editOnClick = true, placeholder, allowEmpty = false, className }: Props) {
   const [editing, setEditing] = useState(autoEdit);
   const [text, setText] = useState(value);
   const cancelled = useRef(false);
@@ -27,7 +31,7 @@ export function EditableText({ id, value, label, save, autoEdit = false, classNa
       return;
     }
     const next = text.trim();
-    if (next && next !== value) save(next);
+    if ((next || allowEmpty) && next !== value) save(next);
     else setText(value);
   }
 
@@ -38,12 +42,13 @@ export function EditableText({ id, value, label, save, autoEdit = false, classNa
         type="button"
         aria-label={label}
         onClick={() => {
+          if (!editOnClick) return;
           setText(value);
           setEditing(true);
         }}
-        className={cn("rounded-md px-1 text-left font-medium hover:bg-accent", className)}
+        className={cn("rounded-md px-1 text-left font-medium", editOnClick && "hover:bg-accent", className)}
       >
-        {value}
+        {value || <span className="font-normal text-muted-foreground">{placeholder}</span>}
       </button>
     );
 
@@ -63,6 +68,7 @@ export function EditableText({ id, value, label, save, autoEdit = false, classNa
           e.currentTarget.blur();
         }
       }}
+      placeholder={placeholder}
       className={cn("h-7 w-56", className)}
     />
   );

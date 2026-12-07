@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { LogOut } from "lucide-react";
 import { logout } from "@/app/login/actions";
 import { Button } from "@/components/ui/button";
+import { HistoryPanel } from "@/components/history-panel";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { cn } from "@/lib/utils";
 import { fr } from "@/messages/fr";
@@ -38,6 +39,7 @@ export function AppHeader({ showLogout }: { showLogout: boolean }) {
             </Link>
           ))}
         </nav>
+        <HistoryPanel />
         <ThemeToggle />
         {showLogout && (
         <form action={logout}>

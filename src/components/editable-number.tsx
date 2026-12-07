@@ -2,6 +2,7 @@
 
 import { useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
+import { FAILED } from "@/lib/guard";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { fr } from "@/messages/fr";
@@ -46,7 +47,7 @@ export function EditableNumber({ id, value, label, save, placeholder = "–", cl
     if (next === value) return;
     const previous = value;
     start(async () => {
-      await save(next);
+      if ((await save(next)) === FAILED) return setText(value === null ? "" : String(value));
       toast.success(fr.common.saved, {
         action: {
           label: fr.common.undo,

@@ -1,9 +1,11 @@
-import type { BudgetLine, Intervenant } from "@/lib/queries";
+import type { BudgetDetail, BudgetLine, Intervenant } from "@/lib/queries";
 
 export type LineAction =
   | { type: "add"; tempId: number; parentId: number | null; label: string; index?: number }
   | { type: "delete"; id: number }
-  | { type: "move"; id: number; parentId: number | null; index: number; tempId: number };
+  | { type: "move"; id: number; parentId: number | null; index: number; tempId: number }
+  | { type: "clearAmounts"; id: number }
+  | { type: "rename"; id: number; label: string };
 
 const isRow = (l: BudgetLine) => l.kind !== "info" && l.kind !== "target";
 
@@ -48,6 +50,8 @@ export function applyLineAction(lines: BudgetLine[], a: LineAction): BudgetLine[
     }
     return lines.filter((l) => !gone.has(l.id));
   }
+  if (a.type === "rename") return lines.map((l) => (l.id === a.id ? { ...l, label: a.label } : l));
+  if (a.type === "clearAmounts") return lines.map((l) => (l.id === a.id ? { ...l, forecast: null, spent: null } : l));
   const moving = lines.find((l) => l.id === a.id);
   if (!moving) return lines;
   let base = lines;
@@ -76,4 +80,24 @@ export function applyIntervenantAction(items: Intervenant[], a: IntervenantActio
   if (!m) return items;
   const rest = items.filter((i) => i.id !== a.id);
   return [...rest.slice(0, a.index), m, ...rest.slice(a.index)];
+}
+
+export type DetailAction =
+  | { type: "add"; tempId: number; lineId: number; label: string; index: number; forecast: number | null; spent: number | null }
+  | { type: "delete"; id: number }
+  | { type: "patch"; id: number; patch: Partial<Omit<BudgetDetail, "id" | "lineId">> };
+
+export function applyDetailAction(details: BudgetDetail[], a: DetailAction): BudgetDetail[] {
+  if (a.type === "delete") return details.filter((d) => d.id !== a.id);
+  if (a.type === "patch") return details.map((d) => (d.id === a.id ? { ...d, ...a.patch } : d));
+  const mine = details.filter((d) => d.lineId === a.lineId);
+  const row: BudgetDetail = { id: a.tempId, lineId: a.lineId, label: a.label, forecast: a.forecast, spent: a.spent, date: null, note: "" };
+  const at = a.index >= mine.length ? -1 : details.indexOf(mine[Math.max(0, a.index)]);
+  return at >= 0 ? [...details.slice(0, at), row, ...details.slice(at)] : [...details, row];
+}
+
+/** Adding the first detail of a rubrique hands the rubrique's own amounts to it, so no total changes. */
+export function seedFirstDetail(lines: BudgetLine[], details: BudgetDetail[], lineId: number): { forecast: number | null; spent: number | null } {
+  const l = lines.find((x) => x.id === lineId);
+  return details.some((d) => d.lineId === lineId) || !l ? { forecast: null, spent: null } : { forecast: l.forecast, spent: l.spent };
 }

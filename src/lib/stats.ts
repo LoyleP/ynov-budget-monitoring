@@ -1,4 +1,4 @@
-import type { BudgetLine, Intervenant } from "@/lib/queries";
+import type { BudgetDetail, BudgetLine, Intervenant } from "@/lib/queries";
 
 export type BudgetNode = {
   id: number;
@@ -9,6 +9,10 @@ export type BudgetNode = {
   forecast: number | null;
   spent: number | null;
   remaining: number | null;
+  /** The rubrique's own detail lines: their sum is its own amount, added to its sub-rubriques. */
+  hasDetails: boolean;
+  ownForecast: number;
+  ownSpent: number;
   children: BudgetNode[];
 };
 
@@ -16,7 +20,9 @@ export type BudgetNode = {
  * Builds the rubrique tree (any depth). A row with children shows the sum of its children,
  * at every level; only leaf rows hold their own amounts.
  */
-export function buildBudget(lines: BudgetLine[]) {
+export function buildBudget(lines: BudgetLine[], details: BudgetDetail[] = []) {
+  const detailsOf = new Map<number, BudgetDetail[]>();
+  for (const d of details) detailsOf.set(d.lineId, [...(detailsOf.get(d.lineId) ?? []), d]);
   const items = lines.filter((l) => l.kind !== "info" && l.kind !== "target");
   const byParent = new Map<number | null, BudgetLine[]>();
   for (const l of items) byParent.set(l.parentId, [...(byParent.get(l.parentId) ?? []), l]);
@@ -25,8 +31,11 @@ export function buildBudget(lines: BudgetLine[]) {
     (byParent.get(parentId) ?? []).map((l) => {
       const children = build(l.id, depth + 1);
       const sum = (f: (c: BudgetNode) => number | null) => children.reduce((s, c) => s + (f(c) ?? 0), 0);
-      const forecast = children.length ? sum((c) => c.forecast) : l.forecast;
-      const spent = children.length ? sum((c) => c.spent) : l.spent;
+      const own = detailsOf.get(l.id) ?? [];
+      const ownForecast = own.reduce((s, d) => s + (d.forecast ?? 0), 0);
+      const ownSpent = own.reduce((s, d) => s + (d.spent ?? 0), 0);
+      const forecast = children.length || own.length ? sum((c) => c.forecast) + ownForecast : l.forecast;
+      const spent = children.length || own.length ? sum((c) => c.spent) + ownSpent : l.spent;
       return {
         id: l.id,
         label: l.label,
@@ -35,6 +44,9 @@ export function buildBudget(lines: BudgetLine[]) {
         forecast,
         spent,
         remaining: forecast === null ? null : forecast - (spent ?? 0),
+        hasDetails: own.length > 0,
+        ownForecast,
+        ownSpent,
         children,
       };
     });
