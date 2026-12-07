@@ -15,7 +15,7 @@ const LINKS = [
   { href: "/scenarios", label: fr.nav.scenarios },
 ];
 
-export function AppHeader() {
+export function AppHeader({ showLogout }: { showLogout: boolean }) {
   const pathname = usePathname();
   if (pathname.startsWith("/login")) return null;
   return (
@@ -39,11 +39,13 @@ export function AppHeader() {
           ))}
         </nav>
         <ThemeToggle />
+        {showLogout && (
         <form action={logout}>
           <Button id="app-header-logout" type="submit" variant="ghost" size="icon" aria-label={fr.login.logout}>
             <LogOut />
           </Button>
         </form>
+        )}
       </div>
     </header>
   );

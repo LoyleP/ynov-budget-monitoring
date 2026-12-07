@@ -6,6 +6,7 @@ export type BudgetLine = {
   kind: "amount" | "sub" | "info" | "target";
   forecast: number | null;
   spent: number | null;
+  parentId: number | null;
 };
 
 export type Intervenant = {
@@ -21,8 +22,8 @@ export type Intervenant = {
 const n = (v: string | null) => (v === null ? null : Number(v));
 
 export async function getBudgetLines(): Promise<BudgetLine[]> {
-  const rows = await sql`select id, label, kind, forecast, spent from budget_lines order by position`;
-  return rows.map((r) => ({ id: r.id, label: r.label, kind: r.kind, forecast: n(r.forecast), spent: n(r.spent) }));
+  const rows = await sql`select id, label, kind, forecast, spent, parent_id from budget_lines order by position, id`;
+  return rows.map((r) => ({ id: r.id, label: r.label, kind: r.kind, forecast: n(r.forecast), spent: n(r.spent), parentId: r.parent_id }));
 }
 
 export async function getIntervenants(): Promise<Intervenant[]> {

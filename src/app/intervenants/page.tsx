@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { PageSkeleton } from "@/components/page-skeleton";
 import { IntervenantsTable } from "@/components/intervenants-table";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -40,10 +41,10 @@ async function IntervenantsPageContent() {
           <TabsTrigger value="contractuels">{fr.intervenants.contractuels}</TabsTrigger>
         </TabsList>
         <TabsContent value="prestataires" className="mt-4">
-          <IntervenantsTable id="prestataires" items={pres} editable />
+          <IntervenantsTable id="prestataires" items={pres} category="prestataire" />
         </TabsContent>
         <TabsContent value="contractuels" className="mt-4">
-          <IntervenantsTable id="contractuels" items={con} editable={false} />
+          <IntervenantsTable id="contractuels" items={con} category="contractuel" />
         </TabsContent>
       </Tabs>
     </main>
@@ -52,7 +53,7 @@ async function IntervenantsPageContent() {
 
 export default function IntervenantsPage() {
   return (
-    <Suspense fallback={<p className="page-width w-full px-4 py-6 text-sm text-muted-foreground sm:px-6 lg:px-10">{fr.common.loading}</p>}>
+    <Suspense fallback={<PageSkeleton />}>
       <IntervenantsPageContent />
     </Suspense>
   );

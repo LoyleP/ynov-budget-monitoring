@@ -1,26 +1,54 @@
 import type { BudgetLine, Intervenant } from "@/lib/queries";
 
-export type BudgetRow = BudgetLine & { children: BudgetLine[]; spentDerived: boolean; remaining: number | null };
+export type BudgetNode = {
+  id: number;
+  label: string;
+  parentId: number | null;
+  depth: number;
+  /** Own amounts, only meaningful on a leaf. */
+  forecast: number | null;
+  spent: number | null;
+  remaining: number | null;
+  children: BudgetNode[];
+};
 
-/** Sub-lines (kind "sub") attach to the amount line above them. A parent with sub-lines shows the sum of their spending. */
+/**
+ * Builds the rubrique tree (any depth). A row with children shows the sum of its children,
+ * at every level; only leaf rows hold their own amounts.
+ */
 export function buildBudget(lines: BudgetLine[]) {
-  const rows: BudgetRow[] = [];
-  for (const l of lines) {
-    if (l.kind === "sub") rows[rows.length - 1]?.children.push(l);
-    else if (l.kind === "amount") rows.push({ ...l, children: [], spentDerived: false, remaining: null });
-  }
-  for (const r of rows) {
-    if (r.children.length) {
-      r.spentDerived = true;
-      r.spent = r.children.reduce((s, c) => s + (c.spent ?? 0), 0);
-    }
-    r.remaining = r.forecast === null ? null : r.forecast - (r.spent ?? 0);
-  }
-  const forecast = rows.reduce((s, r) => s + (r.forecast ?? 0), 0);
-  const spent = rows.reduce((s, r) => s + (r.spent ?? 0), 0);
-  const target = lines.find((l) => l.kind === "target")?.forecast ?? null;
+  const items = lines.filter((l) => l.kind !== "info" && l.kind !== "target");
+  const byParent = new Map<number | null, BudgetLine[]>();
+  for (const l of items) byParent.set(l.parentId, [...(byParent.get(l.parentId) ?? []), l]);
+
+  const build = (parentId: number | null, depth: number): BudgetNode[] =>
+    (byParent.get(parentId) ?? []).map((l) => {
+      const children = build(l.id, depth + 1);
+      const sum = (f: (c: BudgetNode) => number | null) => children.reduce((s, c) => s + (f(c) ?? 0), 0);
+      const forecast = children.length ? sum((c) => c.forecast) : l.forecast;
+      const spent = children.length ? sum((c) => c.spent) : l.spent;
+      return {
+        id: l.id,
+        label: l.label,
+        parentId: l.parentId,
+        depth,
+        forecast,
+        spent,
+        remaining: forecast === null ? null : forecast - (spent ?? 0),
+        children,
+      };
+    });
+
+  const tree = build(null, 0);
+  const forecast = tree.reduce((s, r) => s + (r.forecast ?? 0), 0);
+  const spent = tree.reduce((s, r) => s + (r.spent ?? 0), 0);
   const info = lines.filter((l) => l.kind === "info");
-  return { rows, forecast, spent, remaining: forecast - spent, target, info };
+  return { tree, forecast, spent, remaining: forecast - spent, info };
+}
+
+/** Rows to display, skipping the children of collapsed nodes. */
+export function visibleNodes(tree: BudgetNode[], collapsed: Set<number>): BudgetNode[] {
+  return tree.flatMap((n) => [n, ...(collapsed.has(n.id) ? [] : visibleNodes(n.children, collapsed))]);
 }
 
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);

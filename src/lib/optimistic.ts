@@ -1,0 +1,79 @@
+import type { BudgetLine, Intervenant } from "@/lib/queries";
+
+export type LineAction =
+  | { type: "add"; tempId: number; parentId: number | null; label: string; index?: number }
+  | { type: "delete"; id: number }
+  | { type: "move"; id: number; parentId: number | null; index: number; tempId: number };
+
+const isRow = (l: BudgetLine) => l.kind !== "info" && l.kind !== "target";
+
+/** Puts `line` among the children of `parentId` at `index`, keeping the array order that the tree is built from. */
+function place(lines: BudgetLine[], line: BudgetLine, parentId: number | null, index: number | undefined): BudgetLine[] {
+  const rest = lines.filter((l) => l.id !== line.id);
+  const sibs = rest.filter((l) => isRow(l) && l.parentId === parentId);
+  const placed = { ...line, parentId };
+  const at = index === undefined || index >= sibs.length ? -1 : rest.indexOf(sibs[Math.max(0, index)]);
+  if (at >= 0) return [...rest.slice(0, at), placed, ...rest.slice(at)];
+  const last = sibs.length ? rest.indexOf(sibs[sibs.length - 1]) : rest.length - 1;
+  return [...rest.slice(0, last + 1), placed, ...rest.slice(last + 1)];
+}
+
+/** A leaf that is about to get its first child hands its amounts to a child, so no total changes. */
+function withChildSlot(lines: BudgetLine[], parentId: number | null, tempId: number, label: string) {
+  if (parentId === null) return { lines, forecast: null, spent: null, extra: null as BudgetLine | null };
+  const parent = lines.find((l) => l.id === parentId);
+  if (!parent || lines.some((l) => l.parentId === parentId)) return { lines, forecast: null, spent: null, extra: null };
+  return {
+    lines: lines.map((l) => (l.id === parentId ? { ...l, forecast: null, spent: null } : l)),
+    forecast: parent.forecast,
+    spent: parent.spent,
+    extra: { id: tempId, label, kind: "amount", forecast: parent.forecast, spent: parent.spent, parentId } as BudgetLine,
+  };
+}
+
+export function applyLineAction(lines: BudgetLine[], a: LineAction): BudgetLine[] {
+  if (a.type === "add") {
+    const slot = withChildSlot(lines, a.parentId, a.tempId, a.label);
+    const line: BudgetLine = { id: a.tempId, label: a.label, kind: "amount", forecast: slot.forecast, spent: slot.spent, parentId: a.parentId };
+    return place(slot.lines, line, a.parentId, a.index);
+  }
+  if (a.type === "delete") {
+    const gone = new Set([a.id]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const l of lines) if (l.parentId !== null && gone.has(l.parentId) && !gone.has(l.id)) {
+          gone.add(l.id);
+          grew = true;
+        }
+    }
+    return lines.filter((l) => !gone.has(l.id));
+  }
+  const moving = lines.find((l) => l.id === a.id);
+  if (!moving) return lines;
+  let base = lines;
+  if (a.parentId !== null && !lines.some((l) => l.parentId === a.parentId)) {
+    const p = lines.find((l) => l.id === a.parentId);
+    if (p && (p.forecast !== null || p.spent !== null)) {
+      base = lines.map((l) => (l.id === p.id ? { ...l, forecast: null, spent: null } : l));
+      base = [...base, { id: a.tempId, label: "Non détaillé", kind: "amount", forecast: p.forecast, spent: p.spent, parentId: p.id }];
+    }
+  }
+  return place(base, moving, a.parentId, a.index);
+}
+
+export type IntervenantAction =
+  | { type: "add"; tempId: number; category: Intervenant["category"]; name: string; index: number }
+  | { type: "delete"; id: number }
+  | { type: "move"; id: number; index: number };
+
+export function applyIntervenantAction(items: Intervenant[], a: IntervenantAction): Intervenant[] {
+  if (a.type === "delete") return items.filter((i) => i.id !== a.id);
+  if (a.type === "add") {
+    const row: Intervenant = { id: a.tempId, category: a.category, name: a.name, rate: null, rateNote: null, altRate: null, hours: null };
+    return [...items.slice(0, a.index), row, ...items.slice(a.index)];
+  }
+  const m = items.find((i) => i.id === a.id);
+  if (!m) return items;
+  const rest = items.filter((i) => i.id !== a.id);
+  return [...rest.slice(0, a.index), m, ...rest.slice(a.index)];
+}

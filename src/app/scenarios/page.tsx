@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { PageSkeleton } from "@/components/page-skeleton";
 import { BudgetScenario } from "@/components/budget-scenario";
 import { Scenario } from "@/components/scenario";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -8,7 +9,7 @@ import { fr } from "@/messages/fr";
 
 async function ScenariosContent() {
   const [lines, intervenants] = await Promise.all([getBudgetLines(), getIntervenants()]);
-  const rows = buildBudget(lines).rows.map(({ id, label, forecast, spent }) => ({ id, label, forecast, spent }));
+  const { tree } = buildBudget(lines);
 
   return (
     <main className="page-width w-full flex-1 px-4 py-6 sm:px-6 lg:px-10">
@@ -18,7 +19,7 @@ async function ScenariosContent() {
           <TabsTrigger value="rates">{fr.scenarios.rates}</TabsTrigger>
         </TabsList>
         <TabsContent value="budget" className="mt-4">
-          <BudgetScenario rows={rows} />
+          <BudgetScenario tree={tree} />
         </TabsContent>
         <TabsContent value="rates" className="mt-4">
           <Scenario items={intervenants} />
@@ -30,7 +31,7 @@ async function ScenariosContent() {
 
 export default function ScenariosPage() {
   return (
-    <Suspense fallback={<p className="page-width w-full px-4 py-6 text-sm text-muted-foreground sm:px-6 lg:px-10">{fr.common.loading}</p>}>
+    <Suspense fallback={<PageSkeleton cards={false} />}>
       <ScenariosContent />
     </Suspense>
   );

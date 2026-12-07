@@ -11,7 +11,7 @@ function Table({ className, ...props }: React.ComponentProps<"table">) {
     >
       <table
         data-slot="table"
-        className={cn("w-full caption-bottom text-sm", className)}
+        className={cn("w-full table-fixed caption-bottom border-separate border-spacing-0 text-sm", className)}
         {...props}
       />
     </div>
@@ -32,7 +32,7 @@ function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
   return (
     <tbody
       data-slot="table-body"
-      className={cn("[&_tr:last-child]:border-0", className)}
+      className={cn("[&_tr:not([data-total])]:h-12 [&_tr:last-child>td]:border-transparent", className)}
       {...props}
     />
   )
@@ -56,7 +56,7 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
     <tr
       data-slot="table-row"
       className={cn(
-        "border-b transition-colors hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted",
+        "transition-colors hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted",
         className
       )}
       {...props}
@@ -69,7 +69,7 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
     <th
       data-slot="table-head"
       className={cn(
-        "sticky top-[var(--table-head-top,3rem)] z-10 h-8 bg-background px-2 text-left align-middle text-xs font-medium whitespace-nowrap text-muted-foreground before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:bg-[color-mix(in_oklch,var(--background),var(--muted)_50%)] first:before:rounded-tl-xl last:before:rounded-tr-xl [&:has([role=checkbox])]:pr-0",
+        "sticky top-[var(--table-head-top,3rem)] z-10 h-8 bg-background px-2 text-left align-middle text-xs font-medium whitespace-nowrap text-muted-foreground before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:bg-[color-mix(in_oklch,var(--background),var(--muted)_50%)] first:before:rounded-tl-xl last:before:rounded-tr-xl [&:has([role=checkbox])]:pr-0 [&:not(:first-child):not(:empty)]:w-40",
         className
       )}
       {...props}
@@ -82,7 +82,7 @@ function TableCell({ className, ...props }: React.ComponentProps<"td">) {
     <td
       data-slot="table-cell"
       className={cn(
-        "p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0",
+        "border-b p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0 [&:not(:first-child):not(:empty)]:w-40",
         className
       )}
       {...props}

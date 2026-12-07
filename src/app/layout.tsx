@@ -20,7 +20,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="min-h-full flex flex-col">
-        <AppHeader />
+        <AppHeader showLogout={process.env.NODE_ENV !== "development"} />
         {children}
         <Toaster />
       </body>

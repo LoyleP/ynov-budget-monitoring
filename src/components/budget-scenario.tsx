@@ -1,14 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatK, formatKCompact } from "@/lib/format";
+import type { BudgetNode } from "@/lib/stats";
 import { cn } from "@/lib/utils";
 import { fr } from "@/messages/fr";
-
-export type ScenarioRow = { id: number; label: string; forecast: number | null; spent: number | null };
 
 const num = (s: string | undefined) => {
   const t = (s ?? "").trim().replace(",", ".");
@@ -16,22 +16,38 @@ const num = (s: string | undefined) => {
   return t === "" || !Number.isFinite(n) ? null : n;
 };
 
-type Values = Record<string, string>;
+type Sim = { node: BudgetNode; forecast: number; spent: number; remaining: number; gap: number; children: Sim[] };
 
-export function BudgetScenario({ rows }: { rows: ScenarioRow[] }) {
-  const [v, setV] = useState<Values>({});
+export function BudgetScenario({ tree }: { tree: BudgetNode[] }) {
+  const [v, setV] = useState<Record<string, string>>({});
+  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const t = fr.scenarios;
 
-  const sim = rows.map((r) => {
-    const forecast = num(v[`f${r.id}`]) ?? r.forecast ?? 0;
-    const spent = num(v[`s${r.id}`]) ?? r.spent ?? 0;
-    const now = (r.forecast ?? 0) - (r.spent ?? 0);
-    return { ...r, forecastSim: forecast, spentSim: spent, remainingSim: forecast - spent, gap: forecast - spent - now };
-  });
-  const sum = (f: (r: (typeof sim)[number]) => number) => sim.reduce((s, r) => s + f(r), 0);
+  // Leaf rows take the typed value (or the current one); every parent is the sum of its children.
+  const sims = useMemo(() => {
+    const sim = (n: BudgetNode): Sim => {
+      const children = n.children.map(sim);
+      const forecast = children.length ? children.reduce((s, c) => s + c.forecast, 0) : (num(v[`f${n.id}`]) ?? n.forecast ?? 0);
+      const spent = children.length ? children.reduce((s, c) => s + c.spent, 0) : (num(v[`s${n.id}`]) ?? n.spent ?? 0);
+      return { node: n, forecast, spent, remaining: forecast - spent, gap: forecast - spent - (n.remaining ?? 0), children };
+    };
+    return tree.map(sim);
+  }, [tree, v]);
+
+  const flat = (list: Sim[]): Sim[] => list.flatMap((s) => [s, ...(collapsed.has(s.node.id) ? [] : flat(s.children))]);
+  const rows = flat(sims);
+  const total = { forecast: 0, spent: 0, remaining: 0, gap: 0 };
+  for (const s of sims) {
+    total.forecast += s.forecast;
+    total.spent += s.spent;
+    total.remaining += s.remaining;
+    total.gap += s.gap;
+  }
+
   const tone = (n: number) => (Math.abs(n) < 0.005 ? "" : n > 0 ? "text-success-foreground" : "text-destructive");
   const gapTone = (n: number) => (Math.abs(n) < 0.005 ? "" : n > 0 ? "text-destructive" : "text-success-foreground");
   const signed = (n: number) => `${n > 0 ? "+" : ""}${formatK(n)}`;
+  const toggle = (id: number) => setCollapsed((c) => new Set(c.has(id) ? [...c].filter((x) => x !== id) : [...c, id]));
 
   const cell = (key: string, current: number | null) => {
     const changed = key in v && (num(v[key]) ?? current ?? 0) !== (current ?? 0);
@@ -61,21 +77,40 @@ export function BudgetScenario({ rows }: { rows: ScenarioRow[] }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {sim.map((r) => (
-            <TableRow key={r.id}>
-              <TableCell className="font-medium">{r.label}</TableCell>
-              <TableCell className="text-right"><div className="flex justify-end">{cell(`f${r.id}`, r.forecast)}</div></TableCell>
-              <TableCell className="text-right"><div className="flex justify-end">{cell(`s${r.id}`, r.spent)}</div></TableCell>
-              <TableCell className={cn("text-right tabular-nums", tone(r.remainingSim))}>{formatK(r.remainingSim)}</TableCell>
-              <TableCell className={cn("text-right tabular-nums", gapTone(r.gap))}>{signed(r.gap)}</TableCell>
-            </TableRow>
-          ))}
-          <TableRow className="font-semibold hover:bg-transparent [&>td]:bg-[color-mix(in_oklch,var(--background),var(--muted)_50%)] [&>td:first-child]:rounded-bl-xl [&>td:last-child]:rounded-br-xl">
+          {rows.map((s) => {
+            const n = s.node;
+            const parent = s.children.length > 0;
+            return (
+              <TableRow key={n.id}>
+                <TableCell className="font-medium">
+                  <div className="flex items-center gap-1" style={{ paddingLeft: n.depth * 20 }}>
+                    {parent ? (
+                      <Button type="button" variant="ghost" size="icon-xs" aria-label={collapsed.has(n.id) ? fr.rows.expand : fr.rows.collapse} aria-expanded={!collapsed.has(n.id)} onClick={() => toggle(n.id)}>
+                        {collapsed.has(n.id) ? <ChevronRight /> : <ChevronDown />}
+                      </Button>
+                    ) : (
+                      <span className="size-6 shrink-0" />
+                    )}
+                    {n.label}
+                  </div>
+                </TableCell>
+                <TableCell className="text-right">
+                  {parent ? <span className="pr-[11px] tabular-nums">{formatK(s.forecast)}</span> : <div className="flex justify-end">{cell(`f${n.id}`, n.forecast)}</div>}
+                </TableCell>
+                <TableCell className="text-right">
+                  {parent ? <span className="pr-[11px] tabular-nums">{formatK(s.spent)}</span> : <div className="flex justify-end">{cell(`s${n.id}`, n.spent)}</div>}
+                </TableCell>
+                <TableCell className={cn("text-right tabular-nums", tone(s.remaining))}>{formatK(s.remaining < -0.005 ? Math.abs(s.remaining) : s.remaining)}</TableCell>
+                <TableCell className={cn("text-right tabular-nums", gapTone(s.gap))}>{signed(s.gap)}</TableCell>
+              </TableRow>
+            );
+          })}
+          <TableRow data-total className="font-semibold hover:bg-transparent [&>td]:bg-[color-mix(in_oklch,var(--background),var(--muted)_50%)] [&>td:first-child]:rounded-bl-xl [&>td:last-child]:rounded-br-xl">
             <TableCell>{t.total}</TableCell>
-            <TableCell className="text-right tabular-nums">{formatKCompact(sum((r) => r.forecastSim))}</TableCell>
-            <TableCell className="text-right tabular-nums">{formatKCompact(sum((r) => r.spentSim))}</TableCell>
-            <TableCell className={cn("text-right tabular-nums", tone(sum((r) => r.remainingSim)))}>{formatKCompact(sum((r) => r.remainingSim))}</TableCell>
-            <TableCell className={cn("text-right tabular-nums", gapTone(sum((r) => r.gap)))}>{sum((r) => r.gap) > 0 ? "+" : ""}{formatKCompact(sum((r) => r.gap))}</TableCell>
+            <TableCell className="text-right tabular-nums">{formatKCompact(total.forecast)}</TableCell>
+            <TableCell className="text-right tabular-nums">{formatKCompact(total.spent)}</TableCell>
+            <TableCell className={cn("text-right tabular-nums", tone(total.remaining))}>{formatKCompact(total.remaining < -0.005 ? Math.abs(total.remaining) : total.remaining)}</TableCell>
+            <TableCell className={cn("text-right tabular-nums", gapTone(total.gap))}>{total.gap > 0 ? "+" : ""}{formatKCompact(total.gap)}</TableCell>
           </TableRow>
         </TableBody>
       </Table>

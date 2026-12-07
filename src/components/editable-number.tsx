@@ -68,7 +68,19 @@ export function EditableNumber({ id, value, label, save, placeholder = "–", cl
       onFocus={(e) => e.currentTarget.select()}
       onBlur={commit}
       onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Enter") {
+          const cur = e.currentTarget;
+          const cell = cur.closest("td");
+          const col = cell ? cell.cellIndex : -1;
+          let row = cur.closest("tr")?.nextElementSibling;
+          let next: HTMLInputElement | null = null;
+          while (row && !next) {
+            next = (row as HTMLTableRowElement).cells[col]?.querySelector<HTMLInputElement>("input") ?? null;
+            row = row.nextElementSibling;
+          }
+          if (next) next.focus();
+          else cur.blur();
+        }
         if (e.key === "Escape") {
           cancelled.current = true;
           setText(value === null ? "" : String(value));
